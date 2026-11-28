@@ -55,7 +55,7 @@ namespace
 		long long first_seen = 0;
 		long long last_group_check = 0;
 		bool applied = false;
-		bool seen_this_pass = false;
+		long long last_seen_poll = 0;
 		std::string signature;
 		Effective effective;
 		std::array<float, StatCount> expected_gain{};
@@ -78,17 +78,6 @@ namespace
 				PermissionsApi::kGetPlayerGroups);
 		}
 		return nullptr;
-	}
-
-	std::string JoinGroups(const Effective& eff)
-	{
-		std::string out;
-		for (const std::string& group : eff.matched_groups)
-		{
-			if (!out.empty()) out += ", ";
-			out += group;
-		}
-		return out;
 	}
 
 	FString ToFString(const std::string& text)
@@ -174,6 +163,7 @@ namespace
 	{
 		std::vector<std::string> out;
 		const TArray<FString> groups = get_player_groups(steam_id);
+		out.reserve(static_cast<size_t>(groups.Num()));
 		for (const FString& group : groups)
 			out.push_back(group.ToString());
 		return out;
@@ -293,9 +283,6 @@ namespace
 		if (world == nullptr)
 			return;
 
-		for (auto& [id, state] : g_players)
-			state.seen_this_pass = false;
-
 		for (auto& weak_controller : world->PlayerControllerListField())
 		{
 			auto* player_controller = static_cast<AShooterPlayerController*>(weak_controller.Get());
@@ -311,15 +298,14 @@ namespace
 				continue;
 
 			PlayerState& state = g_players[steam_id];
-			state.seen_this_pass = true;
 
 			if (state.character != character)   // login or respawn
 			{
 				state = PlayerState{};
 				state.character = character;
 				state.first_seen = g_clock;
-				state.seen_this_pass = true;
 			}
+			state.last_seen_poll = g_clock;
 			if (g_clock - state.first_seen < g_settings.spawn_settle_seconds)
 				continue;
 
@@ -332,24 +318,24 @@ namespace
 			if (need_apply || g_clock - state.last_group_check >= g_settings.group_recheck_seconds)
 			{
 				state.last_group_check = g_clock;
-				Effective eff = Resolve(g_settings, GetGroups(get_player_groups, steam_id));
-				if (eff.Signature() != state.signature)
+				Effective effective = Resolve(g_settings, GetGroups(get_player_groups, steam_id));
+				std::string signature = effective.Signature();
+				if (signature != state.signature)
 					need_apply = true;
-				state.effective = std::move(eff);
-				state.signature = state.effective.Signature();
+				state.effective = std::move(effective);
+				state.signature = std::move(signature);
 			}
 
 			if (need_apply)
 			{
 				state.applied = Apply(character, state);
 				if (state.applied)
-					Log::GetLog()->info("Applied [{}] to {}", JoinGroups(state.effective), steam_id);
+					Log::GetLog()->info("Applied [{}] to {}", StatPerks::detail::JoinGroups(state.effective), steam_id);
 			}
 		}
 
 		// Forget players who left.
-		for (auto it = g_players.begin(); it != g_players.end();)
-			it = it->second.seen_this_pass ? std::next(it) : g_players.erase(it);
+		std::erase_if(g_players, [](const auto& player) { return player.second.last_seen_poll != g_clock; });
 	}
 
 	void OnTimer()
@@ -382,8 +368,8 @@ namespace
 			return;
 
 		const uint64 steam_id = ArkApi::IApiUtils::GetSteamIdFromController(player_controller);
-		const Effective eff = Resolve(g_settings, GetGroups(get_player_groups, steam_id));
-		const FString text = ToFString(FormatPerks(g_settings.perks_message.text, eff));
+		const Effective effective = Resolve(g_settings, GetGroups(get_player_groups, steam_id));
+		const FString text = ToFString(FormatPerks(g_settings.perks_message.text, effective));
 		const Message& message = g_settings.perks_message;
 
 		if (message.send_in_chat)

@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "json.hpp"
@@ -97,14 +98,17 @@ namespace StatPerks
 		std::vector<std::string> warnings;
 	};
 
-	inline std::string ToLower(std::string s)
-	{
-		std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		return s;
-	}
-
 	namespace detail
 	{
+		inline bool GroupNamesEqual(std::string_view first, std::string_view second)
+		{
+			return first.size() == second.size()
+				&& std::equal(first.begin(), first.end(), second.begin(), [](unsigned char a, unsigned char b)
+				{
+					return a == b || std::tolower(a) == std::tolower(b);
+				});
+		}
+
 		inline double NumOr(const nlohmann::json& obj, const char* key, double fallback)
 		{
 			auto it = obj.find(key);
@@ -150,7 +154,7 @@ namespace StatPerks
 				continue;
 			}
 			for (const auto& existing : cfg.groups)
-				if (ToLower(existing.group) == ToLower(rule.group))
+				if (detail::GroupNamesEqual(existing.group, rule.group))
 					cfg.warnings.push_back("group '" + rule.group + "' is listed more than once");
 
 			const auto& mult = g.value("Multipliers", nlohmann::json::object());
@@ -210,9 +214,13 @@ namespace StatPerks
 		// Stable key used to detect "nothing changed since last apply".
 		std::string Signature() const
 		{
-			std::string s;
-			for (const auto& g : matched_groups) { s += g; s += '|'; }
-			return s;
+			std::string signature;
+			for (const std::string& group : matched_groups)
+			{
+				signature += group;
+				signature += '|';
+			}
+			return signature;
 		}
 	};
 
@@ -220,33 +228,41 @@ namespace StatPerks
 	// expired are already filtered out by it). "Default" always counts.
 	inline Effective Resolve(const Settings& cfg, const std::vector<std::string>& player_groups)
 	{
-		std::vector<std::string> owned;
-		owned.reserve(player_groups.size() + 1);
-		owned.push_back("default");
-		for (const auto& g : player_groups) owned.push_back(ToLower(g));
-
-		std::vector<const GroupRule*> matched;
-		for (const auto& rule : cfg.groups)
-			if (std::find(owned.begin(), owned.end(), ToLower(rule.group)) != owned.end())
-				matched.push_back(&rule);
-
-		// Without stacking only the highest-priority match counts.
-		if (!cfg.stack_groups && matched.size() > 1)
-			matched.erase(matched.begin(), matched.end() - 1);
-
-		Effective eff;
-		eff.multipliers.fill(1.0);
-		for (const GroupRule* rule : matched)   // ascending priority: later = higher
+		const auto matches = [&player_groups](const GroupRule& rule)
 		{
-			eff.matched_groups.push_back(rule->group);
+			return detail::GroupNamesEqual(rule.group, "default")
+				|| std::any_of(player_groups.begin(), player_groups.end(), [&rule](const std::string& group)
+				{
+					return detail::GroupNamesEqual(rule.group, group);
+				});
+		};
+
+		Effective effective;
+		effective.multipliers.fill(1.0);
+		const auto apply = [&effective](const GroupRule& rule)
+		{
+			effective.matched_groups.push_back(rule.group);
 			for (int i = 0; i < StatCount; ++i)
 			{
-				eff.multipliers[i] *= rule->multipliers[i];
-				if (rule->base_stats[i] != 0.0)   // higher priority overrides lower
-					eff.base_stats[i] = rule->base_stats[i];
+				effective.multipliers[i] *= rule.multipliers[i];
+				if (rule.base_stats[i] != 0.0)   // higher priority overrides lower
+					effective.base_stats[i] = rule.base_stats[i];
 			}
+		};
+
+		// Without stacking only the highest-priority match counts.
+		if (!cfg.stack_groups)
+		{
+			const auto highest = std::find_if(cfg.groups.rbegin(), cfg.groups.rend(), matches);
+			if (highest != cfg.groups.rend())
+				apply(*highest);
+			return effective;
 		}
-		return eff;
+
+		for (const GroupRule& rule : cfg.groups)   // ascending priority: later = higher
+			if (matches(rule))
+				apply(rule);
+		return effective;
 	}
 
 	// Display units -> stored engine value for a configured base stat.
@@ -263,6 +279,21 @@ namespace StatPerks
 	// ------------------------------------------------------------------------------------------
 	// /perks text
 	// ------------------------------------------------------------------------------------------
+
+	namespace detail
+	{
+		inline std::string JoinGroups(const Effective& effective)
+		{
+			std::string groups;
+			for (const std::string& group : effective.matched_groups)
+			{
+				if (!groups.empty())
+					groups += ", ";
+				groups += group;
+			}
+			return groups;
+		}
+	}
 
 	inline std::string FormatNumber(double v)
 	{
@@ -285,8 +316,7 @@ namespace StatPerks
 		};
 
 		std::string out = tmpl;
-		std::string groups;
-		for (const auto& g : eff.matched_groups) { if (!groups.empty()) groups += ", "; groups += g; }
+		const std::string groups = detail::JoinGroups(eff);
 		replace_all(out, "{groups}", groups.empty() ? "Default" : groups);
 
 		for (int i = 0; i < StatCount; ++i)
