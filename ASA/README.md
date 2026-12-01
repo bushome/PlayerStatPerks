@@ -1,6 +1,6 @@
 # PlayerStatPerks (ASA)
 
-An [AsaApi](https://github.com/ArkServerApi/AsaApi) plugin for ARK: Survival Ascended servers. It sets each
+An [AsaApi](https://github.com/bushome/AsaApi) plugin for ARK: Survival Ascended servers. It sets each
 player's **base stats** and **per-level stat gains** from the [Permissions](https://ark-server-api.com/resources/asa-permissions.33)
 groups they are in. Groups can be permanent, tribe or timed groups; when a timed group starts or expires,
 the player's stats follow within one recheck.
@@ -39,7 +39,7 @@ git submodule update --init --recursive
 ```
 
 1. Build `extern\AsaApi\AsaApi.sln` (**Release / x64**) so `AsaApi.lib` lands in `extern\AsaApi\out_lib\`,
-   or copy `AsaApi.lib` there from the `Lib` folder of the AsaApi release zip your servers run.
+   or copy `AsaApi.lib` there from the [AsaApi release](https://github.com/bushome/AsaApi/releases).
 2. Open `PlayerStatPerks.sln`, select **Release / x64**, build.
 
 `fmt` comes from vcpkg through the manifest in `vcpkg.json` (Visual Studio's bundled vcpkg; triplet

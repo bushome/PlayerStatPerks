@@ -1,6 +1,6 @@
 # PlayerStatPerks (ASE)
 
-An [ArkServerApi (AseApi)](https://github.com/ArkServerApi/AseApi) plugin for ARK: Survival Evolved servers. It sets
+An [AseApi, Aquatica build](https://github.com/bushome/AseApi) plugin for ARK: Survival Evolved servers. It sets
 each player's **base stats** and **per-level stat gains** from the [Permissions](https://ark-server-api.com/threads/ase-permissions.38/)
 groups they are in. Players are identified by Steam ID. Groups can be permanent, tribe or timed groups; when a timed group starts or expires,
 the player's stats follow within one recheck.
@@ -35,7 +35,7 @@ food, water, oxygen) keep the same fill ratio when their maximum changes.
 
 Requirements: Visual Studio 2026 with the "Desktop development with C++" workload (v145 toolset), and Git.
 
-ArkServerApi is a git submodule at `extern\AseApi`. After cloning the repository:
+AseApi is a git submodule at `extern\AseApi`. After cloning the repository:
 
 ```
 git submodule update --init --recursive
@@ -185,4 +185,4 @@ logic_tests.exe configs\config.commented.json --shipped
 | `..\THIRD-PARTY-NOTICES.md` | License notices for nlohmann/json, spdlog and the fmt copy bundled with spdlog, compiled into the DLL. Copied into the build output. |
 | `configs\PluginInfo.json` | Plugin metadata read by ArkApi. |
 | `tests\logic_tests.cpp` | Stand-alone tests for `PerkLogic.h` and the shipped config. |
-| `extern\AseApi` | ArkServerApi submodule the plugin builds against. |
+| `extern\AseApi` | AseApi submodule the plugin builds against. |
