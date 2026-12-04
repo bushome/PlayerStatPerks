@@ -1,6 +1,6 @@
 # PlayerStatPerks (ASE)
 
-An [AseApi, Aquatica build](https://github.com/bushome/AseApi) plugin for ARK: Survival Evolved servers. It sets
+An [AseApi, Aquatica build](https://github.com/bushome/AseApi-Aquatica) plugin for ARK: Survival Evolved servers. It sets
 each player's **base stats** and **per-level stat gains** from the [Permissions](https://ark-server-api.com/threads/ase-permissions.38/)
 groups they are in. Players are identified by Steam ID. Groups can be permanent, tribe or timed groups; when a timed group starts or expires,
 the player's stats follow within one recheck.
