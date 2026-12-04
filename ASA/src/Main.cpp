@@ -24,6 +24,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "PermissionsApi.h"
@@ -35,6 +36,7 @@
 
 namespace
 {
+	bool g_initialized = false;
 	using namespace StatPerks;
 
 	constexpr const char* kReloadCommand = PROJECT_NAME ".Reload";
@@ -462,6 +464,8 @@ namespace
 // Called by AsaApi when the plugin is loaded.
 extern "C" __declspec(dllexport) void Plugin_Init()
 {
+	if (g_initialized)
+		return;
 	Log::Get().Init(PROJECT_NAME);
 
 	std::string error;
@@ -474,11 +478,14 @@ extern "C" __declspec(dllexport) void Plugin_Init()
 	AsaApi::GetCommands().AddConsoleCommand(kReloadCommand, &ReloadConsole);
 	AsaApi::GetCommands().AddRconCommand(kReloadCommand, &ReloadRcon);
 	AsaApi::GetCommands().AddOnTimerCallback(kTimerId, &OnTimer);
+	g_initialized = true;
 }
 
 // Called by AsaApi when the plugin is unloaded.
 extern "C" __declspec(dllexport) void Plugin_Unload()
 {
+	if (!std::exchange(g_initialized, false))
+		return;
 	AsaApi::GetCommands().RemoveOnTimerCallback(kTimerId);
 	if (g_group_callback_subscribed)
 	{
