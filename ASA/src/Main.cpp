@@ -29,6 +29,7 @@
 
 #include "PermissionsApi.h"
 #include "PerkLogic.h"
+#include "PluginGuards.h"
 
 #ifndef PROJECT_NAME
 #define PROJECT_NAME "PlayerStatPerks"
@@ -45,6 +46,7 @@ namespace
 	Settings g_settings;
 	bool g_settings_loaded = false;
 	std::string g_registered_chat_command;
+	PluginGuards::Registration g_chat_command; // the perks chat command; replaced when the config renames it
 	long long g_clock = 0;   // seconds since load, advanced by the timer callback
 
 	struct PlayerState
@@ -151,9 +153,8 @@ namespace
 	{
 		if (g_registered_chat_command == g_settings.perks_command)
 			return;
-		if (!g_registered_chat_command.empty())
-			AsaApi::GetCommands().RemoveChatCommand(ToFString(g_registered_chat_command));
-		AsaApi::GetCommands().AddChatCommand(ToFString(g_settings.perks_command), &PerksChat);
+		g_chat_command.Reset(); // the old name goes before the new one is added
+		g_chat_command = PluginGuards::ChatCommand(ToFString(g_settings.perks_command), &PerksChat);
 		g_registered_chat_command = g_settings.perks_command;
 	}
 
@@ -461,6 +462,13 @@ namespace
 	}
 } // namespace
 
+namespace
+{
+	// Everything registered with the API at load (PluginGuards.h). Destroying it removes the
+	// reload commands and the timer. The chat command is g_chat_command, since reload renames it.
+	std::vector<PluginGuards::Registration> g_registrations;
+} // namespace
+
 // Called by AsaApi when the plugin is loaded.
 extern "C" __declspec(dllexport) void Plugin_Init()
 {
@@ -475,9 +483,9 @@ extern "C" __declspec(dllexport) void Plugin_Init()
 		Log::GetLog()->error("Player stats are left alone until config.json is fixed and {} is run", kReloadCommand);
 	}
 
-	AsaApi::GetCommands().AddConsoleCommand(kReloadCommand, &ReloadConsole);
-	AsaApi::GetCommands().AddRconCommand(kReloadCommand, &ReloadRcon);
-	AsaApi::GetCommands().AddOnTimerCallback(kTimerId, &OnTimer);
+	g_registrations.push_back(PluginGuards::ConsoleCommand(kReloadCommand, &ReloadConsole));
+	g_registrations.push_back(PluginGuards::RconCommand(kReloadCommand, &ReloadRcon));
+	g_registrations.push_back(PluginGuards::TimerCallback(kTimerId, &OnTimer));
 	g_initialized = true;
 }
 
@@ -486,7 +494,7 @@ extern "C" __declspec(dllexport) void Plugin_Unload()
 {
 	if (!std::exchange(g_initialized, false))
 		return;
-	AsaApi::GetCommands().RemoveOnTimerCallback(kTimerId);
+	g_registrations.clear(); // removes the reload commands and the timer
 	if (g_group_callback_subscribed)
 	{
 		const PermissionsApi::Result permissions = PermissionsApi::Resolve();
@@ -495,10 +503,7 @@ extern "C" __declspec(dllexport) void Plugin_Unload()
 			permissions.functions->unsubscribe(kGroupCallbackId);
 	}
 	g_group_callback_subscribed = false;
-	AsaApi::GetCommands().RemoveConsoleCommand(kReloadCommand);
-	AsaApi::GetCommands().RemoveRconCommand(kReloadCommand);
-	if (!g_registered_chat_command.empty())
-		AsaApi::GetCommands().RemoveChatCommand(ToFString(g_registered_chat_command));
+	g_chat_command.Reset();
 
 	g_registered_chat_command.clear();
 	g_players.clear();

@@ -12,6 +12,7 @@
   <ItemGroup>
     <ClInclude Include="src\PermissionsApi.h" />
     <ClInclude Include="src\PerkLogic.h" />
+    <ClInclude Include="src\PluginGuards.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="README.md" />
