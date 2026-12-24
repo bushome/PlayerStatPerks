@@ -49,14 +49,13 @@ behavioural difference: the ASA Permissions plugin reports group changes, so a n
 within a couple of seconds there; the ASE config instead re-reads groups on every poll for the same result. Build and install steps
 are in each folder's README.
 
-## ASA 1.3 release
+## Version 1.4
 
-[Download ASA v1.3](https://github.com/bushome/PlayerStatPerks/releases/tag/v1.3) — rebuilt against [AsaApi 3.0](https://github.com/bushome/AsaApi/releases/tag/v3.0). The published ASA ZIP matches the local package by SHA-256; its DLL reports file version `1.3.0.0`, product version `1.3`, and the bundled `PluginInfo.json` reports `1.3`.
+[Download](https://github.com/bushome/PlayerStatPerks/releases/tag/v1.4). ASA and ASE. Existing configs and databases keep working.
 
-- Coordinated ASA build/version update; no new plugin gameplay features are introduced by the version bump. Existing configs and databases should be retained.
-- AsaApi's fork release is 3.0, but the plugin-facing API compatibility value remains 2.11. The plugin's existing minimum API requirement has not been raised by this version bump.
-- The ASE version and its release cycle are separate from this ASA rebuild.
-- Package integrity/version validation is not a substitute for individual live-server regression testing of the rebuilt plugin.
+- Negative base stats and numbers in quotes are reported and ignored.
+- A player whose groups Permissions has not loaded yet waits for them (up to 60 seconds) instead of getting `Default` stats.
+- An error for one player no longer keeps the others from being updated.
 
 ## Development
 
