@@ -57,9 +57,21 @@ namespace
 		bool applied = false;
 		long long last_seen_poll = 0;
 		std::string signature;
+		EmptyGroupsWait empty_groups;
+		bool error_reported = false;
 		Effective effective;
 		std::array<float, StatCount> expected_gain{};
 		std::array<float, StatCount> expected_base{};
+
+		// For a new character, or none (dead). The wait for an empty group list carries over, so a player who
+		// really is in no group doesn't wait again after every respawn.
+		void StartOver()
+		{
+			PlayerState fresh;
+			fresh.empty_groups = empty_groups;
+			fresh.last_seen_poll = g_clock;
+			*this = std::move(fresh);
+		}
 	};
 	std::unordered_map<std::string, PlayerState> g_players;   // key: EOS ID
 
@@ -310,6 +322,57 @@ namespace
 	// Polling
 	// ------------------------------------------------------------------------------------------
 
+	void UpdatePlayer(const PermissionsApi::Functions& permissions, AShooterCharacter* character, const FString& eos_id,
+		const std::string& player_key, PlayerState& state, bool groups_changed)
+	{
+		if (state.character != character)   // login or respawn
+		{
+			state.StartOver();
+			state.character = character;
+			state.first_seen = g_clock;
+		}
+		if (g_clock - state.first_seen < g_settings.spawn_settle_seconds)
+			return;
+
+		UPrimalCharacterStatusComponent* status = StatusOf(character);
+		if (status == nullptr)
+			return;
+
+		bool need_apply = !state.applied || !FingerprintMatches(status, state);
+
+		if (need_apply || groups_changed || g_clock - state.last_group_check >= g_settings.group_recheck_seconds)
+		{
+			state.last_group_check = g_clock;
+			const std::vector<std::string> groups = GetGroups(permissions, eos_id);
+			const bool first_empty = groups.empty() && state.empty_groups.since < 0;
+			if (state.empty_groups.ShouldWait(groups.empty(), g_clock))
+			{
+				if (first_empty)
+					Log::GetLog()->info("Permissions has no groups for {} yet; waiting up to {} s before using Default",
+						player_key, static_cast<long long>(EmptyGroupsWait::kSeconds));
+				if (!state.applied)
+					return;   // what this character should have isn't known yet
+				// Already applied: the groups known so far stay in force.
+			}
+			else
+			{
+				Effective effective = Resolve(g_settings, groups);
+				std::string signature = effective.Signature();
+				if (signature != state.signature)
+					need_apply = true;
+				state.effective = std::move(effective);
+				state.signature = std::move(signature);
+			}
+		}
+
+		if (need_apply)
+		{
+			state.applied = Apply(character, state);
+			if (state.applied)
+				Log::GetLog()->info("Applied [{}] to {}", StatPerks::detail::JoinGroups(state.effective), player_key);
+		}
+	}
+
 	void Poll(const PermissionsApi::Functions& permissions)
 	{
 		UWorld* world = AsaApi::GetApiUtils().GetWorld();
@@ -332,50 +395,30 @@ namespace
 			if (player_controller == nullptr)
 				continue;
 
-			AShooterCharacter* character = player_controller->GetPlayerCharacter();
-			if (character == nullptr || character->IsDead())
-				continue;
-
 			const FString eos_id = AsaApi::IApiUtils::GetEOSIDFromController(player_controller);
 			if (eos_id.IsEmpty())
 				continue;
 
 			const std::string player_key = eos_id.ToString();
+			AShooterCharacter* character = player_controller->GetPlayerCharacter();
+			if (character == nullptr || character->IsDead())
+			{
+				if (const auto known = g_players.find(player_key); known != g_players.end())
+					known->second.StartOver();
+				continue;
+			}
+
 			PlayerState& state = g_players[player_key];
-
-			if (state.character != character)   // login or respawn
-			{
-				state = PlayerState{};
-				state.character = character;
-				state.first_seen = g_clock;
-			}
 			state.last_seen_poll = g_clock;
-			if (g_clock - state.first_seen < g_settings.spawn_settle_seconds)
-				continue;
-
-			UPrimalCharacterStatusComponent* status = StatusOf(character);
-			if (status == nullptr)
-				continue;
-
-			bool need_apply = !state.applied || !FingerprintMatches(status, state);
-			const bool groups_changed = changed_everyone || changed.count(player_key) != 0;
-
-			if (need_apply || groups_changed || g_clock - state.last_group_check >= g_settings.group_recheck_seconds)
+			try
 			{
-				state.last_group_check = g_clock;
-				Effective effective = Resolve(g_settings, GetGroups(permissions, eos_id));
-				std::string signature = effective.Signature();
-				if (signature != state.signature)
-					need_apply = true;
-				state.effective = std::move(effective);
-				state.signature = std::move(signature);
+				UpdatePlayer(permissions, character, eos_id, player_key, state, changed_everyone || changed.count(player_key) != 0);
 			}
-
-			if (need_apply)
+			catch (const std::exception& exception)
 			{
-				state.applied = Apply(character, state);
-				if (state.applied)
-					Log::GetLog()->info("Applied [{}] to {}", StatPerks::detail::JoinGroups(state.effective), player_key);
+				// One player's error doesn't hold up the others. Reported once per character, not on every poll.
+				if (!std::exchange(state.error_reported, true))
+					Log::GetLog()->error("Stat update failed for {}: {}", player_key, exception.what());
 			}
 		}
 

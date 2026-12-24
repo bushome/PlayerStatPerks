@@ -74,6 +74,33 @@ static void TestWarnings()
 	CHECK(s.poll_interval_seconds == 1);               // clamped to at least 1
 }
 
+static void TestBadStatValues()
+{
+	const Settings s = Parse(R"({
+		"Groups": [
+			{ "Group": "A", "Multipliers": { "PlayerWeight": "1.2" }, "BaseStats": { "PlayerHealth": -100, "PlayerFood": "200", "PlayerWater": 150 } }
+		]
+	})");
+	CHECK(s.warnings.size() == 3);
+	CHECK(Near(s.groups[0].multipliers[Weight], 1.0));   // not a number: as if left out
+	CHECK(Near(s.groups[0].base_stats[Health], 0.0));    // negative: base left alone
+	CHECK(Near(s.groups[0].base_stats[Food], 0.0));
+	CHECK(Near(s.groups[0].base_stats[Water], 150));
+	CHECK(!Resolve(s, { "A" }).base_stats[Health]);
+}
+
+static void TestEmptyGroupsWait()
+{
+	EmptyGroupsWait wait;
+	CHECK(!wait.ShouldWait(false, 0));                             // groups known: no wait
+	CHECK(wait.ShouldWait(true, 100));
+	CHECK(wait.ShouldWait(true, 100 + EmptyGroupsWait::kSeconds - 1));
+	CHECK(!wait.ShouldWait(true, 100 + EmptyGroupsWait::kSeconds)); // really in no group: Default applies
+	CHECK(!wait.ShouldWait(true, 5000));
+	CHECK(!wait.ShouldWait(false, 5001));
+	CHECK(wait.ShouldWait(true, 5002));                            // empty again later: a new wait
+}
+
 static void TestResolve()
 {
 	const Settings s = Parse(R"({
@@ -149,6 +176,8 @@ int main(int argc, char** argv)
 {
 	TestParsing();
 	TestWarnings();
+	TestBadStatValues();
+	TestEmptyGroupsWait();
 	TestResolve();
 	TestConversions();
 

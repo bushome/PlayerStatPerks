@@ -28,6 +28,7 @@
 #include <fstream>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "PermissionsApi.h"
@@ -40,6 +41,7 @@
 
 namespace
 {
+	bool g_initialized = false;
 	using namespace StatPerks;
 
 	constexpr const char* kReloadCommand = PROJECT_NAME ".Reload";
@@ -59,9 +61,21 @@ namespace
 		bool applied = false;
 		long long last_seen_poll = 0;
 		std::string signature;
+		EmptyGroupsWait empty_groups;
+		bool error_reported = false;
 		Effective effective;
 		std::array<float, StatCount> expected_gain{};
 		std::array<float, StatCount> expected_base{};
+
+		// For a new character, or none (dead). The wait for an empty group list carries over, so a player who
+		// really is in no group doesn't wait again after every respawn.
+		void StartOver()
+		{
+			PlayerState fresh;
+			fresh.empty_groups = empty_groups;
+			fresh.last_seen_poll = g_clock;
+			*this = std::move(fresh);
+		}
 	};
 	std::unordered_map<uint64, PlayerState> g_players;   // key: Steam ID
 
@@ -278,6 +292,57 @@ namespace
 	// Polling
 	// ------------------------------------------------------------------------------------------
 
+	void UpdatePlayer(PermissionsApi::GetPlayerGroupsFn get_player_groups, AShooterCharacter* character, uint64 steam_id,
+		PlayerState& state)
+	{
+		if (state.character != character)   // login or respawn
+		{
+			state.StartOver();
+			state.character = character;
+			state.first_seen = g_clock;
+		}
+		if (g_clock - state.first_seen < g_settings.spawn_settle_seconds)
+			return;
+
+		UPrimalCharacterStatusComponent* status = StatusOf(character);
+		if (status == nullptr)
+			return;
+
+		bool need_apply = !state.applied || !FingerprintMatches(status, state);
+
+		if (need_apply || g_clock - state.last_group_check >= g_settings.group_recheck_seconds)
+		{
+			state.last_group_check = g_clock;
+			const std::vector<std::string> groups = GetGroups(get_player_groups, steam_id);
+			const bool first_empty = groups.empty() && state.empty_groups.since < 0;
+			if (state.empty_groups.ShouldWait(groups.empty(), g_clock))
+			{
+				if (first_empty)
+					Log::GetLog()->info("Permissions has no groups for {} yet; waiting up to {} s before using Default",
+						steam_id, static_cast<long long>(EmptyGroupsWait::kSeconds));
+				if (!state.applied)
+					return;   // what this character should have isn't known yet
+				// Already applied: the groups known so far stay in force.
+			}
+			else
+			{
+				Effective effective = Resolve(g_settings, groups);
+				std::string signature = effective.Signature();
+				if (signature != state.signature)
+					need_apply = true;
+				state.effective = std::move(effective);
+				state.signature = std::move(signature);
+			}
+		}
+
+		if (need_apply)
+		{
+			state.applied = Apply(character, state);
+			if (state.applied)
+				Log::GetLog()->info("Applied [{}] to {}", StatPerks::detail::JoinGroups(state.effective), steam_id);
+		}
+	}
+
 	void Poll(PermissionsApi::GetPlayerGroupsFn get_player_groups)
 	{
 		UWorld* world = ArkApi::GetApiUtils().GetWorld();
@@ -290,48 +355,29 @@ namespace
 			if (player_controller == nullptr)
 				continue;
 
-			AShooterCharacter* character = player_controller->GetPlayerCharacter();
-			if (character == nullptr || character->IsDead())
-				continue;
-
 			const uint64 steam_id = ArkApi::IApiUtils::GetSteamIdFromController(player_controller);
 			if (steam_id == 0)
 				continue;
 
+			AShooterCharacter* character = player_controller->GetPlayerCharacter();
+			if (character == nullptr || character->IsDead())
+			{
+				if (const auto known = g_players.find(steam_id); known != g_players.end())
+					known->second.StartOver();
+				continue;
+			}
+
 			PlayerState& state = g_players[steam_id];
-
-			if (state.character != character)   // login or respawn
-			{
-				state = PlayerState{};
-				state.character = character;
-				state.first_seen = g_clock;
-			}
 			state.last_seen_poll = g_clock;
-			if (g_clock - state.first_seen < g_settings.spawn_settle_seconds)
-				continue;
-
-			UPrimalCharacterStatusComponent* status = StatusOf(character);
-			if (status == nullptr)
-				continue;
-
-			bool need_apply = !state.applied || !FingerprintMatches(status, state);
-
-			if (need_apply || g_clock - state.last_group_check >= g_settings.group_recheck_seconds)
+			try
 			{
-				state.last_group_check = g_clock;
-				Effective effective = Resolve(g_settings, GetGroups(get_player_groups, steam_id));
-				std::string signature = effective.Signature();
-				if (signature != state.signature)
-					need_apply = true;
-				state.effective = std::move(effective);
-				state.signature = std::move(signature);
+				UpdatePlayer(get_player_groups, character, steam_id, state);
 			}
-
-			if (need_apply)
+			catch (const std::exception& exception)
 			{
-				state.applied = Apply(character, state);
-				if (state.applied)
-					Log::GetLog()->info("Applied [{}] to {}", StatPerks::detail::JoinGroups(state.effective), steam_id);
+				// One player's error doesn't hold up the others. Reported once per character, not on every poll.
+				if (!std::exchange(state.error_reported, true))
+					Log::GetLog()->error("Stat update failed for {}: {}", steam_id, exception.what());
 			}
 		}
 
@@ -427,6 +473,8 @@ namespace
 // Called by ArkApi when the plugin is loaded.
 extern "C" __declspec(dllexport) void Plugin_Init()
 {
+	if (g_initialized)
+		return;
 	Log::Get().Init(PROJECT_NAME);
 
 	std::string error;
@@ -439,11 +487,14 @@ extern "C" __declspec(dllexport) void Plugin_Init()
 	g_registrations.push_back(PluginGuards::ConsoleCommand(kReloadCommand, &ReloadConsole));
 	g_registrations.push_back(PluginGuards::RconCommand(kReloadCommand, &ReloadRcon));
 	g_registrations.push_back(PluginGuards::TimerCallback(kTimerId, &OnTimer));
+	g_initialized = true;
 }
 
 // Called by ArkApi when the plugin is unloaded.
 extern "C" __declspec(dllexport) void Plugin_Unload()
 {
+	// No g_initialized check: ArkApi also calls this after a failed init, and everything here is safe then.
+	g_initialized = false;
 	g_registrations.clear(); // removes the reload commands and the timer
 	g_chat_command.Reset();
 

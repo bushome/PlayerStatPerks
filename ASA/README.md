@@ -151,6 +151,11 @@ current groups without a respec.
   `/perks` lists the group. If it doesn't, the player is not in that group as far as Permissions knows.
 - **`Config: <group>: unknown multiplier/base stat '...' is ignored`.** A stat name is misspelled; the stat
   keeps its default for that group. The names are listed under Groups above.
+- **`... is not a number` or `... is negative` in the log.** Write numbers without quotes (`1.2`, not `"1.2"`)
+  and don't use negative values. Until it is fixed, a wrong base stat or a number in quotes is ignored and a
+  negative multiplier counts as 0.
+- **`Permissions has no groups for ... yet`.** Permissions hasn't loaded that player, for example because its
+  database was away when they joined. The plugin waits up to 60 seconds before it uses only `Default`.
 
 ## Tests
 

@@ -115,6 +115,16 @@ namespace StatPerks
 			return (it != obj.end() && it->is_number()) ? it->get<double>() : fallback;
 		}
 
+		// NumOr for a group's stats: a value that is there but isn't a number (1.2 in quotes) is reported.
+		inline double StatNumber(const nlohmann::json& obj, const char* section, const char* key, double fallback,
+			const std::string& group, std::vector<std::string>& warnings)
+		{
+			auto it = obj.find(key);
+			if (it != obj.end() && !it->is_number())
+				warnings.push_back(group + ": " + section + "." + key + " is not a number (found " + it->type_name() + ") and is ignored");
+			return NumOr(obj, key, fallback);
+		}
+
 		inline bool IsStatKey(const std::string& key)
 		{
 			for (const auto& info : Stats())
@@ -136,7 +146,7 @@ namespace StatPerks
 	}
 
 	// Parses config.json. Mistakes that would otherwise fail silently (a misspelled stat name, a
-	// duplicate group, a negative multiplier) are reported in Settings::warnings.
+	// duplicate group, a negative value, a number in quotes) are reported in Settings::warnings.
 	inline Settings ParseSettings(const nlohmann::json& root)
 	{
 		Settings cfg;
@@ -161,12 +171,17 @@ namespace StatPerks
 			const auto& base = g.value("BaseStats", nlohmann::json::object());
 			for (int i = 0; i < StatCount; ++i)
 			{
-				rule.multipliers[i] = detail::NumOr(mult, Stats()[i].key, 1.0);
-				rule.base_stats[i] = detail::NumOr(base, Stats()[i].key, 0.0);
+				rule.multipliers[i] = detail::StatNumber(mult, "Multipliers", Stats()[i].key, 1.0, rule.group, cfg.warnings);
+				rule.base_stats[i] = detail::StatNumber(base, "BaseStats", Stats()[i].key, 0.0, rule.group, cfg.warnings);
 				if (rule.multipliers[i] < 0.0)
 				{
 					cfg.warnings.push_back(rule.group + ": Multipliers." + Stats()[i].key + " is negative, using 0");
 					rule.multipliers[i] = 0.0;
+				}
+				if (rule.base_stats[i] < 0.0)
+				{
+					cfg.warnings.push_back(rule.group + ": BaseStats." + Stats()[i].key + " is negative and is ignored");
+					rule.base_stats[i] = 0.0;
 				}
 			}
 
@@ -195,7 +210,7 @@ namespace StatPerks
 		cfg.perks_message = detail::ReadMessage(msgs.value("ShowPerks", nlohmann::json::object()), cfg.perks_message);
 
 		if (cfg.groups.empty())
-			cfg.warnings.push_back("no Groups are defined; player stats are left alone");
+			cfg.warnings.push_back("no Groups are defined; every player gets the server's normal stats");
 
 		return cfg;
 	}
@@ -264,6 +279,27 @@ namespace StatPerks
 				apply(rule);
 		return effective;
 	}
+
+	// Permissions answers from memory, and an empty list usually means it hasn't loaded the player yet (its
+	// database was away when they joined). Taking that as "only Default" would drop a donor's perks, so the
+	// plugin waits a while first. A player who really is in no group still gets Default after that.
+	struct EmptyGroupsWait
+	{
+		static constexpr long long kSeconds = 60;
+		long long since = -1;   // clock value of the first empty answer, -1 when the last answer had groups
+
+		bool ShouldWait(bool groups_empty, long long now)
+		{
+			if (!groups_empty)
+			{
+				since = -1;
+				return false;
+			}
+			if (since < 0)
+				since = now;
+			return now - since < kSeconds;
+		}
+	};
 
 	// Display units -> stored engine value for a configured base stat.
 	// Percent stats (speed, crafting) are stored by the engine either as an absolute fraction
