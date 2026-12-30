@@ -24,7 +24,12 @@ ______          _                |   |        ___   /_  _\
 Server plugin that sets player base stats and per-level stat gains by Permissions group. Groups can be
 permanent, tribe or timed groups; a timed group's perks start and stop on their own.
 
-**Status: complete** Both versions are tested and running in production. This software will receive only bug fixes for future game state version updates. No new feature sets will be added beyond what is presented here.
+**Status: complete** Both versions are tested and running in production.
+
+**Last maintenance release before the server API's fmt/spdlog update.** Version 1.4 works on every API version and
+fork that uses the old spdlog 0.16 / fmt 4.1, and stays available under Releases. The updated API is planned to keep
+loading plugins built for the old one. Once the next version of this plugin is out, 1.4 is marked as deprecated and
+gets no more patches.
 
 | Folder | Game | Server API (submodule) |
 |---|---|---|
